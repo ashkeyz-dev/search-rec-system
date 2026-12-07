@@ -11,18 +11,41 @@ from pathlib import Path
 
 CAPACITY_SUFFIX = re.compile(r"\s+capacity:\s*\d+\s*$", re.IGNORECASE)
 TOKEN = re.compile(r"\w+")
-QUERY_ALIASES = {"monitor": "display", "screen": "display"}
+ALIASES = {"monitor": "display", "screen": "display", "outlet": "outlets"}
+STUDY_PHRASES = {
+    "quiet_study": re.compile(r"\b(?:quiet|solo|individual)\s+stud(?:y|ying)\b"),
+    "group_study": re.compile(r"\b(?:group|team)\s+stud(?:y|ying)\b"),
+}
 K1 = 1.2
 B = 0.75
 
 
 def tokenize(text):
-    return TOKEN.findall(text.casefold())
+    return [ALIASES.get(term, term) for term in TOKEN.findall(text.casefold())]
 
+
+def study_modes(space):
+    features = space["features"]
+    kind = space.get("space_type")
+    room_or_booth = kind in {"bookable_room_or_booth", "room", "pod", "booth"}
+    return {
+        "quiet_study": features.get("quiet") is True or room_or_booth,
+        "group_study": features.get("conversation") is not False
+        and (space.get("capacity") or 0) >= 2
+        and (room_or_booth or features.get("conversation") is True),
+    }
+
+
+def query_modes(keywords):
+    text = keywords.casefold()
+    modes = set()
+    for mode, phrase in STUDY_PHRASES.items():
+        if phrase.search(text):
+            modes.add(mode)
+            text = phrase.sub(f" {mode} ", text)
+    return text, modes
 
 class SpaceIndex:
-    """Build corpus statistics once and reuse them for every query."""
-
     def __init__(self, spaces):
         self._spaces = {}
         self.postings = {}
@@ -35,6 +58,7 @@ class SpaceIndex:
                 raise ValueError(f"Duplicate space ID: {space_id}")
 
             space["name"] = CAPACITY_SUFFIX.sub("", space["name"])
+            space["features"].update(study_modes(space))
             self._spaces[space_id] = space
 
             terms = []
@@ -70,9 +94,9 @@ class SpaceIndex:
                 for space in self._spaces.values()
             ]
 
-        query_terms = dict.fromkeys(
-            QUERY_ALIASES.get(term, term) for term in tokenize(keywords)
-        )
+        query, modes = query_modes(keywords)
+        query_terms = dict.fromkeys(tokenize(query))
+
         scores = {}
         for term in query_terms:
             for space_id, frequency in self.postings.get(term, {}).items():
@@ -86,6 +110,7 @@ class SpaceIndex:
         return [
             dict(deepcopy(self._spaces[space_id]), keyword_score=scores[space_id])
             for space_id in sorted(scores, key=lambda key: (-scores[key], key))
+            if all(self._spaces[space_id]["features"].get(mode) is True for mode in modes)
         ]
 
 
@@ -93,12 +118,15 @@ with Path(__file__).with_name("spaces.json").open(encoding="utf-8") as source:
     spaces = json.load(source)
 
 SPACE_INDEX = SpaceIndex(spaces)
-FEATURES = tuple(sorted({key for space in spaces for key in space["features"]}))
-FIRST_VISIT_DATE = "2026-12-06"
-LAST_VISIT_DATE = "2026-12-12"
+FEATURES = tuple(sorted(
+    {key for space in spaces for key in space["features"]} | set(STUDY_PHRASES)
+))
 
 with Path(__file__).with_name("hours.json").open(encoding="utf-8") as source:
     SCHEDULES = json.load(source)["schedules"]
+
+VISIT_DATES = sorted({day for schedule in SCHEDULES.values() for day in schedule})
+FIRST_VISIT_DATE, LAST_VISIT_DATE = VISIT_DATES[0], VISIT_DATES[-1]
 
 
 def visit_minutes(visit_date, start_time, end_time):
@@ -110,10 +138,8 @@ def visit_minutes(visit_date, start_time, end_time):
         parsed_date = date.fromisoformat(visit_date)
     except ValueError:
         raise ValueError("Enter a valid visit date.") from None
-    if parsed_date.isoformat() != visit_date or not (
-        FIRST_VISIT_DATE <= visit_date <= LAST_VISIT_DATE
-    ):
-        raise ValueError(f"Choose a visit date from {FIRST_VISIT_DATE} to {LAST_VISIT_DATE}.")
+    if parsed_date.isoformat() != visit_date or visit_date not in VISIT_DATES:
+        raise ValueError("No published hours are available for that date.")
 
     minutes = []
     for value in (start_time, end_time):
@@ -149,7 +175,7 @@ def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
             continue
         if visit:
             start, end = visit
-            intervals = SCHEDULES.get(space["hours_key"], {}).get(visit_date, [])
+            intervals = SCHEDULES.get(space.get("hours_key"), {}).get(visit_date, [])
             if not any(opens <= start and end <= closes for opens, closes in intervals):
                 continue
         results.append(space)
