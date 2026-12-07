@@ -11,12 +11,12 @@ python -m streamlit run app.py
 
 On Windows PowerShell, use `py -m venv .venv` and `.venv\Scripts\Activate.ps1`.
 
-The four tabs are Search, Browse Spaces, Results, and About. The controls on Search show the planned inputs. The Search button is disabled, and Browse Spaces and Results show placeholders until the catalog and search are connected.
+The four tabs are Search, Browse Spaces, Results, and About. Browse Spaces lists the catalog. Submit the Search form, then open Results to see ranked matches and the facilities they satisfy.
 
-## Where to build next
+## Data and ranking
 
-- **App experience:** `app.py` owns the form and result area. Add visit inputs, cards, and distinct empty states as the search contract expands.
-- **Data and search:** `search.py` defines what the UI sends to the search function and what it gets back. Agree on feature keys and the catalog schema before connecting data, hard filters, and ranking.
-- **Evaluation:** Write scenarios for must-haves vs. optional preferences and missing hours. Once the search is implemented, compare BM25 with the same filters against preference ranking.
+`app.py` owns the Streamlit interface. `search.py` defines the app's search request and result types. `space_search.py` builds one BM25 index from `spaces.json` and applies the filters and preference bonuses.
 
-The catalog, visit-hours logic, ranking, and evaluation are follow-up work. The existing README remains the project proposal.
+Visit filtering uses published Pacific-time hours in `hours.json` for December 6–12, 2026. The whole visit must fit within an open interval.
+
+After hard filtering, keyword relevance is divided by the highest eligible BM25 score. The preference score is the fraction of requested nice-to-haves matched, with required facilities excluded from that calculation. When both inputs are present, the final score weights keyword relevance at 75% and preferences at 25%. With one input, its score is used directly. Results are paginated after sorting.
