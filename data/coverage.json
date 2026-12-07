@@ -1,0 +1,76 @@
+{
+  "spaces": 76,
+  "by_catalog_library": {
+    "Art Library": 1,
+    "Built Environments Library": 1,
+    "Drama Library": 1,
+    "Engineering Library": 9,
+    "Foster Business Library": 12,
+    "Health Sciences Library": 15,
+    "Li Lu Library": 1,
+    "Mathematics Research Library": 1,
+    "Music Library": 1,
+    "Odegaard Undergraduate Library": 18,
+    "Suzzallo and Allen Libraries": 15,
+    "Tateuchi East Asia Library": 1
+  },
+  "by_space_type": {
+    "bookable_room_or_booth": 46,
+    "computer_lab": 1,
+    "open_area": 18,
+    "pod": 1,
+    "room": 10
+  },
+  "features": {
+    "accessible": {
+      "yes": 15,
+      "no": 0,
+      "unknown": 61
+    },
+    "adjustable_table": {
+      "yes": 0,
+      "no": 0,
+      "unknown": 76
+    },
+    "computer": {
+      "yes": 2,
+      "no": 0,
+      "unknown": 74
+    },
+    "conversation": {
+      "yes": 31,
+      "no": 3,
+      "unknown": 42
+    },
+    "display": {
+      "yes": 39,
+      "no": 2,
+      "unknown": 35
+    },
+    "enclosed": {
+      "yes": 1,
+      "no": 3,
+      "unknown": 72
+    },
+    "outlets": {
+      "yes": 38,
+      "no": 0,
+      "unknown": 38
+    },
+    "quiet": {
+      "yes": 9,
+      "no": 11,
+      "unknown": 56
+    },
+    "view": {
+      "yes": 4,
+      "no": 0,
+      "unknown": 72
+    },
+    "whiteboard": {
+      "yes": 38,
+      "no": 0,
+      "unknown": 38
+    }
+  }
+}

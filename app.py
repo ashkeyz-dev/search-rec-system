@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from html import escape
@@ -11,8 +12,22 @@ from space_search import split_library_query
 
 STYLES = """
 <style>
-.hero {background:#f1eafa; border:1px solid #e0d3ef; border-radius:16px;
-       padding:1.15rem 1.5rem; margin-bottom:.55rem; color:#2e2440}
+[data-testid="stMainBlockContainer"] {max-width:74rem; padding-top:3rem;}
+.stTabs [role="tablist"] {gap:.35rem; padding:.3rem; background:#efe9f7;
+    border-radius:14px; width:fit-content; max-width:100%;}
+.stTabs [role="tab"] {border-radius:10px; padding:.5rem .95rem; color:#534365;
+    border:0; min-height:2.35rem;}
+.stTabs [role="tab"]:hover {background:#e7def2;}
+.stTabs [role="tab"][aria-selected="true"] {background:#fff; color:#55338b;
+    box-shadow:0 1px 4px #42296326;}
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {display:none;}
+.stTabs [role="tab"]:focus-visible {outline:2px solid #7148b8; outline-offset:-2px;}
+.quick-label {margin:0; font-size:.8rem; color:#5d516a; font-weight:650;}
+@media (max-width: 480px) {
+    .stTabs [role="tab"] {padding:.4rem .55rem;}
+}
+.hero {background:linear-gradient(115deg,#eee5fa,#f9f5ff); border:1px solid #e0d3ef; border-radius:20px;
+       padding:1.5rem clamp(1rem,4vw,2rem); margin-bottom:.55rem; color:#2e2440}
 .hero h1 {padding:.15rem 0; margin:0}
 .hero p {margin:0; color:#544562}
 .eyebrow {font-size:.73rem; font-weight:750; letter-spacing:.12em; color:#633e9a}
@@ -20,15 +35,19 @@ STYLES = """
 .library h3 {margin:0; padding:0}
 .library p {font-size:.88rem; margin:.22rem 0 .55rem; color:#5d516a}
 .spot-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));
-            gap:.75rem; margin:.35rem 0}
-.spot {background:#fff; border:1px solid #e4daef; border-radius:12px; padding:.85rem 1rem;
+            gap:.9rem; margin:.35rem 0}
+.spot {background:#fff; border:1px solid #e4daef; border-radius:15px; padding:1rem; box-shadow:0 2px 8px #371b5410;
        min-width:0; overflow-wrap:anywhere; color:#2e2440}
+.spot:hover {border-color:#cfc0e1;}
 .spot h4 {margin:0; padding:0; font-size:1.09rem}
 .spot p {margin:.35rem 0; font-size:.89rem}
 .spot .meta {color:#5d516a}
 .spot .chip {display:inline-block; background:#f1eafa; color:#503478; border-radius:7px;
              margin:.15rem .27rem .1rem 0; padding:.14rem .43rem; font-size:.8rem}
 .spot .actions {display:flex; gap:.5rem .9rem; flex-wrap:wrap; margin-top:.55rem; font-size:.88rem}
+.spot .actions a {background:#f5effc; color:#503478; padding:.22rem .55rem;
+                  border-radius:7px; text-decoration:none;}
+.spot .actions a:hover {background:#e9dff6; text-decoration:underline;}
 .spot details {font-size:.83rem; margin-top:.45rem; color:#5d516a}
 .spot summary {cursor:pointer}
 </style>
@@ -171,6 +190,17 @@ def show_results(matches, request):
         summary.append("Nice to have: " + ", ".join(map(label, preferred)))
     for item in summary:
         st.text(item)
+    if request.visit_date:
+        without_hours = search_spaces(replace(
+            request, visit_date=None, start_time=None, end_time=None
+        ))
+        excluded = len(without_hours) - len(matches)
+        if excluded:
+            st.caption(
+                f"The visit-time filter excluded {excluded} spaces that match your other filters. "
+                "A space must have listed or estimated hours covering your entire visit. "
+                "Try a shorter visit or clear the date and times to see more options."
+            )
     if not matches:
         if request.visit_date:
             st.caption("Spaces without hours for that weekday are excluded. Try changing the visit time or clearing the date and times.")
@@ -208,7 +238,7 @@ def show_results(matches, request):
                 grid(spaces[2:], preferred)
 
 
-st.set_page_config(page_title="Find Your Study Spot", layout="wide")
+st.set_page_config(page_title="Find Your Study Spot", page_icon="📚", layout="wide")
 st.markdown(STYLES, unsafe_allow_html=True)
 st.markdown(
     '<div class="hero"><span class="eyebrow">UW SEATTLE · STUDY SPACES</span>'
@@ -216,12 +246,32 @@ st.markdown(
     unsafe_allow_html=True,
 )
 search, browse, about = st.tabs(["Search", "Browse Spaces", "About"])
-features = sorted(FEATURE_LABELS, key=FEATURE_LABELS.__getitem__)
+catalog_spaces = search_spaces(SearchRequest())
+# Avoid offering filters for features no listing documents.
+features = sorted(
+    {key for space in catalog_spaces for key in space.confirmed_features},
+    key=FEATURE_LABELS.__getitem__,
+)
 today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
 
+def set_query(query):
+    st.session_state.study_query = query
+
+
 with search:
-    with st.form("study_space_search", border=False):
-        query = st.text_input("Search study spaces", placeholder="e.g., quiet study, whiteboard, Odegaard")
+    st.markdown('<p class="quick-label">Try a search</p>', unsafe_allow_html=True)
+    for column, example in zip(st.columns(3), ("Quiet study", "Group study", "Whiteboards")):
+        column.button(
+            example, on_click=set_query,
+            args=("whiteboard" if example == "Whiteboards" else example,),
+            help="Fills the search box. Select Find spaces to see results.",
+        )
+
+    with st.form("study_space_search"):
+        query = st.text_input(
+            "Search study spaces", placeholder="e.g., quiet study in Odegaard",
+            key="study_query",
+        )
         with st.expander("Visit details and filters"):
             size, day, start, end = st.columns(4)
             group_size = size.number_input("Seats needed (0 = any)", min_value=0, value=0, step=1)
@@ -263,7 +313,8 @@ with search:
 
 with browse:
     st.subheader("Browse by library")
-    catalog = group_spaces(search_spaces(SearchRequest()))
+    st.caption("Pick a library to see its study spaces, features, and directions.")
+    catalog = group_spaces(catalog_spaces)
     if catalog:
         library = st.selectbox("Library", sorted(catalog))
         library_header(library, len(catalog[library]))

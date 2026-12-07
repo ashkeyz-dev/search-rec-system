@@ -90,7 +90,7 @@ class SpaceIndex:
             for term, frequency in self.document_frequencies.items()
         }
 
-    def search(self, keywords=""):
+    def search(self, keywords="", *, keyword_overlap=False):
         """Return candidate spaces with keyword_score, ready for filtering."""
         if not keywords.strip():
             return [
@@ -107,7 +107,7 @@ class SpaceIndex:
                     self.document_lengths[space_id] / self.average_document_length
                 )
                 denominator = frequency + K1 * (1 - B + B * length_ratio)
-                score = self._idf[term] * frequency * (K1 + 1) / denominator
+                score = 1.0 if keyword_overlap else self._idf[term] * frequency * (K1 + 1) / denominator
                 scores[space_id] = scores.get(space_id, 0.0) + score
 
         return [
@@ -117,7 +117,9 @@ class SpaceIndex:
         ]
 
 
-with Path(__file__).with_name("spaces.json").open(encoding="utf-8") as source:
+DATA_DIR = Path(__file__).resolve().parent / "data"
+
+with (DATA_DIR / "spaces.json").open(encoding="utf-8") as source:
     spaces = json.load(source)
 
 LIBRARY_NAMES = {space["building"].casefold(): space["building"] for space in spaces}
@@ -149,7 +151,7 @@ FEATURES = tuple(sorted(
     {key for space in spaces for key in space["features"]} | set(STUDY_PHRASES)
 ))
 
-with Path(__file__).with_name("hours.json").open(encoding="utf-8") as source:
+with (DATA_DIR / "hours.json").open(encoding="utf-8") as source:
     SCHEDULES = json.load(source)["schedules"]
 
 # Keep explicit dates (including closures) ahead of the weekly estimate.
@@ -195,23 +197,27 @@ def visit_minutes(visit_date, start_time, end_time):
 
 
 def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
-                  end_time="", must_have=(), nice_to_have=()):
+                  end_time="", must_have=(), nice_to_have=(), ranking="hybrid"):
     """Filter keyword candidates and rank them by relevance and preferences."""
     if type(group_size) is not int or group_size < 0:
         raise ValueError("Group size must be a nonnegative integer.")
+    if ranking not in {"keyword", "bm25", "hybrid"}:
+        raise ValueError("Unknown ranking method.")
     visit = visit_minutes(visit_date, start_time, end_time)
     required = set(must_have)
     preferred = set(nice_to_have)
     if (required | preferred).difference(FEATURES):
         raise ValueError("Choose facilities from the listed options.")
     preferred -= required
+    if ranking != "hybrid":
+        preferred.clear()
 
     keywords, library = split_library_query(keywords)
     if library:
         keywords = re.sub(r"\bquiet(?:\s+(?:spaces?|rooms?|areas?))?\b(?!\s+stud)", "quiet study", keywords)
 
     results = []
-    for space in SPACE_INDEX.search(keywords):
+    for space in SPACE_INDEX.search(keywords, keyword_overlap=ranking == "keyword"):
         if library and space["building"] != library:
             continue
         capacity = space["capacity"]
@@ -231,8 +237,8 @@ def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
     max_bm25 = max((space["keyword_score"] for space in results), default=0.0)
     has_keywords = bool(keywords.strip())
     for space in results:
-        bm25_score = space["keyword_score"]
-        keyword_score = bm25_score / max_bm25 if max_bm25 else 0.0
+        raw_score = space["keyword_score"]
+        keyword_score = raw_score / max_bm25 if max_bm25 else 0.0
         features = space["features"]
         preference_score = (
             sum(features.get(key) is True for key in preferred) / len(preferred)
@@ -243,11 +249,12 @@ def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
         else:
             score = keyword_score + preference_score
         space.update(
-            bm25_score=bm25_score,
+            lexical_score=raw_score,
+            bm25_score=raw_score if ranking != "keyword" else None,
             keyword_score=keyword_score,
             nice_to_have_score=preference_score,
             score=score,
         )
     return sorted(results, key=lambda space: (
-        -space["score"], -space["bm25_score"], space["name"], space["id"]
+        -space["score"], -space["lexical_score"], space["name"], space["id"]
     ))
