@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, time
 
-from space_search import FEATURES, search_spaces as search_catalog
+from space_search import FEATURES, interpret_query, search_spaces as search_catalog
 
 
 FEATURE_LABELS = {key: key.replace("_", " ").capitalize() for key in FEATURES}
@@ -57,8 +57,9 @@ def search_spaces(request: SearchRequest) -> list[SearchResult]:
         must_have=request.required,
         nice_to_have=request.preferred,
     )
-    required = tuple(dict.fromkeys(request.required))
-    preferred = tuple(key for key in dict.fromkeys(request.preferred) if key not in required)
+    _, _, _, required, preferred, _ = interpret_query(
+        request.query, request.required, request.preferred
+    )
     return [
         SearchResult(
             space_id=space["id"],

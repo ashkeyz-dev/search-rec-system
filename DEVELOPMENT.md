@@ -28,9 +28,20 @@ Run `python evaluate.py` to compare keyword overlap, BM25, and BM25 with prefere
 
 ## Quiet and group study
 
-The `quiet` and `conversation` fields record what the source says. The search index also adds two independent suitability flags:
+The original `quiet` and `conversation` fields remain source-based. The search index
+adds two independent suitability flags from each record. `quiet_study` includes
+designated quiet areas and rooms or booths that can be used for solo work.
+`group_study` requires documented capacity of at least two and either a
+room/booth or documented permission to talk; explicitly silent spaces are
+excluded. These flags suggest uses, not noise guarantees. Pick the documented
+filters when a designation or permission is essential. The phrases “quiet
+study” and “group study” use the same flags in keyword search.
 
-- `quiet_study` includes designated quiet areas and rooms or booths that may work for solo study.
-- `group_study` requires a documented capacity of at least two and either a room or booth or documented permission to talk. Spaces where conversation is explicitly prohibited are excluded.
+## Searching with phrases or sentences
 
-The phrases “quiet study” and “group study” use these flags in keyword search. If a designated quiet area or explicit permission to talk is essential, select the corresponding documented feature under **Must have**.
+Try `study room in Foster for four people with outlets, whiteboard would be nice`.
+Search results show the recognized library, room type, headcount, required
+features, and preferences. Use the visit date and time controls for hours.
+The text parser supports common phrasing, not arbitrary natural language.
+For unsupported wording, use the form filters. If a query asks for a quiet
+room, only rooms documented as quiet qualify; quiet study is a broader mode.
