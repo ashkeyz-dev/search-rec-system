@@ -20,3 +20,14 @@ The four tabs are Search, Browse Spaces, Results, and About. Browse Spaces lists
 Visit filtering uses published Pacific-time hours in `hours.json` for December 6–12, 2026. The whole visit must fit within an open interval.
 
 After hard filtering, keyword relevance is divided by the highest eligible BM25 score. The preference score is the fraction of requested nice-to-haves matched, with required facilities excluded from that calculation. When both inputs are present, the final score weights keyword relevance at 75% and preferences at 25%. With one input, its score is used directly. Results are paginated after sorting.
+
+## Quiet and group study
+
+The original `quiet` and `conversation` fields remain source-based. The search index
+adds two independent suitability flags from each record. `quiet_study` includes
+designated quiet areas and rooms or booths that can be used for solo work.
+`group_study` requires documented capacity of at least two and either a
+room/booth or documented permission to talk; explicitly silent spaces are
+excluded. These flags suggest uses, not noise guarantees. Pick the documented
+filters when a designation or permission is essential. The phrases “quiet
+study” and “group study” use the same flags in keyword search.
