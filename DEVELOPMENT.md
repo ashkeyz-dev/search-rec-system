@@ -31,3 +31,12 @@ room/booth or documented permission to talk; explicitly silent spaces are
 excluded. These flags suggest uses, not noise guarantees. Pick the documented
 filters when a designation or permission is essential. The phrases “quiet
 study” and “group study” use the same flags in keyword search.
+
+## Searching with phrases or sentences
+
+Try `study room in Foster for four people with outlets, whiteboard would be nice`.
+Search results show the recognized library, room type, headcount, required
+features, and preferences. Use the visit date and time controls for hours.
+The text parser supports common phrasing, not arbitrary natural language.
+For unsupported wording, use the form filters. If a query asks for a quiet
+room, only rooms documented as quiet qualify; quiet study is a broader mode.
