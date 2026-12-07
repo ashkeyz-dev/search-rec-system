@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import date, time
 
@@ -36,6 +38,12 @@ class SearchResult:
     matched_preferred: tuple[str, ...] = ()
     score: float = 0.0
     study_modes: tuple[str, ...] = ()
+    confirmed_features: tuple[str, ...] = ()
+    unknown_features: tuple[str, ...] = ()
+    reservation_url: str | None = None
+    hours_key: str | None = None
+    estimated_hours: bool = False
+    access: str | None = None
 
 
 def search_spaces(request: SearchRequest) -> list[SearchResult]:
@@ -65,6 +73,21 @@ def search_spaces(request: SearchRequest) -> list[SearchResult]:
                 if space["features"].get(key) is True
             ),
             score=space["score"],
+            confirmed_features=tuple(
+                key for key in FEATURES if space["features"].get(key) is True
+            ),
+            unknown_features=tuple(
+                key for key in FEATURES if space["features"].get(key) is None
+            ),
+            # Some catalog records store a general information page here.
+            reservation_url=(
+                space.get("reservation_url")
+                if space.get("space_type") == "bookable_room_or_booth"
+                else None
+            ),
+            hours_key=space.get("hours_key"),
+            estimated_hours=space.get("estimated_hours", False),
+            access=space.get("access"),
             study_modes=tuple(
                 key for key in ("quiet_study", "group_study")
                 if space["features"].get(key) is True

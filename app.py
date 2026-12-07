@@ -1,70 +1,248 @@
-from datetime import date
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from html import escape
+from urllib.parse import urlencode, urlsplit
 
 import streamlit as st
 
 from search import FEATURE_LABELS, SearchRequest, search_spaces
-from space_search import FIRST_VISIT_DATE, LAST_VISIT_DATE
+from space_search import split_library_query
 
 
-RESULTS_PER_PAGE = 10
+STYLES = """
+<style>
+.hero {background:#f1eafa; border:1px solid #e0d3ef; border-radius:16px;
+       padding:1.15rem 1.5rem; margin-bottom:.55rem; color:#2e2440}
+.hero h1 {padding:.15rem 0; margin:0}
+.hero p {margin:0; color:#544562}
+.eyebrow {font-size:.73rem; font-weight:750; letter-spacing:.12em; color:#633e9a}
+.library {border-top:1px solid #e4daef; margin-top:.65rem; padding-top:.8rem}
+.library h3 {margin:0; padding:0}
+.library p {font-size:.88rem; margin:.22rem 0 .55rem; color:#5d516a}
+.spot-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));
+            gap:.75rem; margin:.35rem 0}
+.spot {background:#fff; border:1px solid #e4daef; border-radius:12px; padding:.85rem 1rem;
+       min-width:0; overflow-wrap:anywhere; color:#2e2440}
+.spot h4 {margin:0; padding:0; font-size:1.09rem}
+.spot p {margin:.35rem 0; font-size:.89rem}
+.spot .meta {color:#5d516a}
+.spot .chip {display:inline-block; background:#f1eafa; color:#503478; border-radius:7px;
+             margin:.15rem .27rem .1rem 0; padding:.14rem .43rem; font-size:.8rem}
+.spot .actions {display:flex; gap:.5rem .9rem; flex-wrap:wrap; margin-top:.55rem; font-size:.88rem}
+.spot details {font-size:.83rem; margin-top:.45rem; color:#5d516a}
+.spot summary {cursor:pointer}
+</style>
+"""
+
+SHORT_LABELS = {
+    "quiet_study": "Solo / quiet study",
+    "group_study": "Group study",
+    "quiet": "Designated quiet area",
+    "conversation": "Conversation allowed",
+}
 
 
-def show_space(space):
-    st.subheader(space.name)
-    capacity = space.capacity if space.capacity is not None else "Unknown"
-    st.caption(f"{space.library} · Capacity {capacity}")
+def label(key):
+    return SHORT_LABELS.get(key, FEATURE_LABELS[key])
+
+
+def library_name(space):
+    # The catalog combines these two libraries; use stronger location clues
+    # where a record supplies them and keep the joint name otherwise.
+    if space.library != "Suzzallo and Allen Libraries":
+        return space.library
+    if space.hours_key == "Research Commons" or space.name.startswith("Allen "):
+        return "Allen Library"
+    if space.name.startswith("Suzzallo "):
+        return "Suzzallo Library"
+    return space.library
+
+
+def map_url(library):
+    return "https://www.google.com/maps/search/?" + urlencode(
+        {"api": 1, "query": f"{library}, University of Washington, Seattle"}
+    )
+
+
+def link(title, url):
+    if not url or urlsplit(url).scheme not in {"http", "https"}:
+        return ""
+    return f'<a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{escape(title)}</a>'
+
+
+def card(space, rank=None, show_library=False, preferred=()):
+    name = space.name
+    # Remove only a trailing duplicate library label from the display title.
+    prefix, sep, suffix = name.rpartition(" (")
+    if sep and suffix.endswith(")") and suffix[:-1].startswith(space.library):
+        name = prefix
+
+    library = library_name(space)
+    title = f"#{rank} · {name}" if rank is not None else name
+    capacity = f"Up to {space.capacity}" if space.capacity is not None else "Capacity not listed"
+    metadata = [capacity]
+    if show_library:
+        metadata.insert(0, library)
+    if space.reservation_url:
+        metadata.append("Reservable")
+    if space.estimated_hours:
+        metadata.append("Estimated hours")
+
+    # Use each fact once; matches get priority over general amenities.
+    matched = set(space.matched_required + space.matched_preferred)
+    amenities = [
+        key for key in space.confirmed_features
+        if key not in matched and key not in space.study_modes
+    ]
+    badges = "".join(f'<span class="chip">{escape(label(key))}</span>' for key in amenities)
+    lines = []
+    for heading, keys in (("Matches requirements", space.matched_required),
+                          ("Matches preferences", space.matched_preferred)):
+        if keys:
+            lines.append(f"<p><strong>{heading}:</strong> {escape(', '.join(map(label, keys)))}</p>")
+    modes = [key for key in space.study_modes if key not in matched]
+    if modes:
+        lines.append(f'<p class="meta">Suggested for: {escape(", ".join(map(label, modes)))}</p>')
+    unverified = [key for key in preferred if key in space.unknown_features]
+    details = []
+    if unverified:
+        details.append("Not documented: " + ", ".join(map(label, unverified)))
     if space.description:
-        st.write(space.description)
-    if space.study_modes:
-        st.caption("Suggested uses: " + ", ".join(FEATURE_LABELS[key] for key in space.study_modes))
-    if space.matched_required:
-        st.text("Must-haves matched — " + ", ".join(
-            FEATURE_LABELS[key] for key in space.matched_required
-        ))
-    if space.matched_preferred:
-        st.text("Nice-to-haves matched — " + ", ".join(
-            FEATURE_LABELS[key] for key in space.matched_preferred
-        ))
-    st.link_button("View source", space.source_url)
+        details.append(space.description)
+    disclosure = (
+        "<details><summary>Space details</summary>"
+        + "".join(f"<p>{escape(item)}</p>" for item in details)
+        + "</details>"
+    ) if details else ""
+    actions = "".join((
+        link("Check booking", space.reservation_url),
+        link("Map", map_url(library)) if show_library else "",
+        link("UW listing", space.source_url),
+    ))
+    return (
+        f'<article class="spot"><h4>{escape(title)}</h4>'
+        f'<p class="meta">{escape(" · ".join(metadata))}</p>'
+        + (f'<p><strong>Access:</strong> {escape(space.access)}</p>' if space.access else "")
+        + "".join(lines) + badges + f'<div class="actions">{actions}</div>'
+        + disclosure + "</article>"
+    )
+
+
+def grid(spaces, preferred=(), ranked=False, offset=0):
+    cards = "".join(
+        card(space, offset + index if ranked else None, ranked, preferred)
+        for index, space in enumerate(spaces, start=1)
+    )
+    st.markdown(f'<div class="spot-grid">{cards}</div>', unsafe_allow_html=True)
+
+
+def group_spaces(spaces):
+    groups = {}
+    for space in spaces:
+        groups.setdefault(library_name(space), []).append(space)
+    return groups
+
+
+def library_header(library, count):
+    st.markdown(
+        f'<div class="library"><h3>{escape(library)}</h3><p>'
+        f'{count} {"space" if count == 1 else "spaces"} · '
+        f'{link("View library on map", map_url(library))}</p></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def show_results(matches, request):
+    st.subheader("Search results")
+    summary = []
+    if request.query.strip():
+        summary.append(f'Keywords: “{request.query.strip()}”')
+    _, library = split_library_query(request.query)
+    if library:
+        summary.append(f"Library: {library}")
+    if request.min_capacity:
+        summary.append(f"Seats needed: {request.min_capacity}")
+    if request.visit_date:
+        summary.append(f"{request.visit_date:%b %d} · {request.start_time:%H:%M}–{request.end_time:%H:%M} PT")
+    if request.required:
+        summary.append("Must have: " + ", ".join(map(label, request.required)))
+    preferred = tuple(key for key in request.preferred if key not in request.required)
+    if preferred:
+        summary.append("Nice to have: " + ", ".join(map(label, preferred)))
+    for item in summary:
+        st.text(item)
+    if not matches:
+        if request.visit_date:
+            st.caption("Spaces without hours for that weekday are excluded. Try changing the visit time or clearing the date and times.")
+        if library:
+            st.info(f"No spaces match in {library}. Try changing the filters or removing the library from your search.")
+            return
+        st.info(
+            "No spaces match this search. Try fewer keywords, removing a must-have, "
+            "or changing your visit time."
+        )
+        return
+
+    groups = group_spaces(matches)
+    st.caption(f"{len(matches)} matching spaces · {len(groups)} libraries or locations")
+    if request.visit_date:
+        if any(space.estimated_hours for space in matches):
+            st.warning("Estimated hours repeat the last saved schedule for that weekday. Check UW hours before visiting, especially on holidays or during breaks.")
+        st.caption("Opening hours do not confirm that a room is available to book.")
+    view = st.radio("View results", ("By library", "Best matches"), horizontal=True)
+    if view == "Best matches":
+        st.caption("All spaces in search rank order.")
+        page = 1
+        if len(matches) > 12:
+            page = st.selectbox("Page", range(1, (len(matches) - 1) // 12 + 2), key="results_page")
+        offset = (page - 1) * 12
+        grid(matches[offset:offset + 12], preferred, ranked=True, offset=offset)
+        return
+
+    st.caption("Libraries are ordered by their highest-ranked match. Each library shows its best options first.")
+    for library, spaces in groups.items():
+        library_header(library, len(spaces))
+        grid(spaces[:2], preferred)
+        if len(spaces) > 2:
+            with st.expander(f"See {len(spaces) - 2} more at {library}"):
+                grid(spaces[2:], preferred)
 
 
 st.set_page_config(page_title="Find Your Study Spot", layout="wide")
+st.markdown(STYLES, unsafe_allow_html=True)
 st.markdown(
-    """
-    <div style="background:#F1E8FC; border:1px solid #DFD0F3;
-                border-radius:18px; padding:1.5rem 1.75rem; margin-bottom:1rem;">
-        <p style="color:#633E9A; font-size:0.8rem; font-weight:700;
-                  letter-spacing:0.07em; margin:0;">UW SEATTLE</p>
-        <h1 style="color:#2E2440; margin:0.3rem 0; padding:0;">Find Your Study Spot</h1>
-        <p style="color:#524364; margin:0;">Find a space that fits how you want to study.</p>
-    </div>
-    """,
+    '<div class="hero"><span class="eyebrow">UW SEATTLE · STUDY SPACES</span>'
+    '<h1>Find Your Study Spot</h1><p>Compare campus study spaces and find one that fits your visit.</p></div>',
     unsafe_allow_html=True,
 )
-search, browse, results, about = st.tabs(
-    ["Search", "Browse Spaces", "Results", "About"]
-)
+search, browse, about = st.tabs(["Search", "Browse Spaces", "About"])
 features = sorted(FEATURE_LABELS, key=FEATURE_LABELS.__getitem__)
+today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
 
 with search:
-    st.subheader("Plan your study visit")
-    with st.form("study_space_search"):
-        query = st.text_input("Search study spaces", placeholder="e.g., group study near Foster")
-        with st.expander("Filters", expanded=True):
-            group_size = st.number_input("Group size (0 = any)", min_value=0, value=0, step=1)
-            date_col, start_col, end_col = st.columns(3)
-            visit_date = date_col.date_input(
-                "Visit date", value=None, min_value=date.fromisoformat(FIRST_VISIT_DATE),
-                max_value=date.fromisoformat(LAST_VISIT_DATE),
+    with st.form("study_space_search", border=False):
+        query = st.text_input("Search study spaces", placeholder="e.g., quiet study, whiteboard, Odegaard")
+        with st.expander("Visit details and filters"):
+            size, day, start, end = st.columns(4)
+            group_size = size.number_input("Seats needed (0 = any)", min_value=0, value=0, step=1)
+            visit_date = day.date_input(
+                "Visit date", value=None, min_value=today,
+                max_value=today + timedelta(days=365),
             )
-            start_time = start_col.time_input("Start time", value=None, step=60)
-            end_time = end_col.time_input("End time", value=None, step=60)
-            st.caption(
-                f"Pacific time. Published hours covered: {FIRST_VISIT_DATE} to {LAST_VISIT_DATE}."
+            start_time = start.time_input("Start", value=None, step=1800)
+            end_time = end.time_input("End", value=None, step=1800)
+            st.caption("Optional: enter all three fields to filter by hours (Pacific time). End at 00:00 means midnight at the end of your visit date.")
+            must, nice = st.columns(2)
+            required = must.multiselect(
+                "Must have", features, format_func=FEATURE_LABELS.__getitem__,
+                help="Spaces without documented or supported matches for these options are excluded.",
             )
-            required = st.multiselect("Must have", features, format_func=FEATURE_LABELS.__getitem__)
-            preferred = st.multiselect("Nice to have", features, format_func=FEATURE_LABELS.__getitem__)
-        submitted = st.form_submit_button("Search")
+            preferred = nice.multiselect(
+                "Nice to have", features, format_func=FEATURE_LABELS.__getitem__,
+                help="Matching preferences improve a space’s rank.",
+            )
+        submitted = st.form_submit_button("Find spaces", type="primary")
+
     if submitted:
         st.session_state.pop("results_page", None)
         request = SearchRequest(
@@ -73,50 +251,29 @@ with search:
             start_time=start_time, end_time=end_time,
         )
         try:
-            st.session_state.search_matches = search_spaces(request)
+            st.session_state.search_response = (request, search_spaces(request))
         except ValueError as error:
-            st.session_state.pop("search_matches", None)
+            st.session_state.pop("search_response", None)
             st.error(str(error))
-        else:
-            st.success(f"{len(st.session_state.search_matches)} matches. Open the Results tab to view them.")
+    if "search_response" in st.session_state:
+        request, matches = st.session_state.search_response
+        show_results(matches, request)
+    elif not submitted:
+        st.caption("Search by keyword, add filters, or leave both blank to see all spaces.")
 
 with browse:
-    st.subheader("Browse study spaces")
-    catalog = search_spaces(SearchRequest())
-    st.dataframe(
-        [
-            {"Space": space.name, "Library": space.library, "Capacity": space.capacity}
-            for space in catalog
-        ],
-        hide_index=True,
-    )
-
-with results:
-    st.subheader("Search results")
-    matches = st.session_state.get("search_matches")
-    if matches is None:
-        st.info("Submit a search to view ranked spaces.")
-    elif not matches:
-        st.info("No spaces match your search and filters.")
-    else:
-        page_count = (len(matches) + RESULTS_PER_PAGE - 1) // RESULTS_PER_PAGE
-        page = st.selectbox(
-            "Results page", range(1, page_count + 1), key="results_page",
-            disabled=page_count == 1,
-        )
-        offset = (page - 1) * RESULTS_PER_PAGE
-        end = min(offset + RESULTS_PER_PAGE, len(matches))
-        st.caption(f"Showing {offset + 1}–{end} of {len(matches)} matches")
-        for space in matches[offset:end]:
-            with st.container(border=True):
-                show_space(space)
+    st.subheader("Browse by library")
+    catalog = group_spaces(search_spaces(SearchRequest()))
+    if catalog:
+        library = st.selectbox("Library", sorted(catalog))
+        library_header(library, len(catalog[library]))
+        grid(catalog[library])
 
 with about:
     st.subheader("How it works")
     st.write("Must-haves determine which spaces qualify. Nice-to-haves help order the matches.")
     st.write(
-        "A room or booth can suit quiet individual study and group study. "
-        "Suggested uses are based on space type and capacity and do not guarantee current noise levels. "
-        "Use Designated quiet area or Conversation allowed (documented) for source-backed filters."
+        "A room or booth can suit both solo and group study. Suggested uses do not guarantee current "
+        "noise levels. Use Designated quiet area or Conversation allowed (documented) for source-backed filters."
     )
-    st.caption("Published hours help plan a visit. They do not guarantee a free seat.")
+    st.caption("Hours outside the saved dates are estimates based on weekday schedules. Check the UW listing for current hours, access, and booking.")
