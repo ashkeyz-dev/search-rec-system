@@ -1,0 +1,66 @@
+from dataclasses import dataclass
+from datetime import date, time
+
+from space_search import FEATURES, search_spaces as search_catalog
+
+
+FEATURE_LABELS = {
+    key: "Can talk" if key == "conversation" else key.replace("_", " ").capitalize()
+    for key in FEATURES
+}
+
+
+@dataclass(frozen=True)
+class SearchRequest:
+    query: str = ""
+    min_capacity: int = 0
+    required: tuple[str, ...] = ()
+    preferred: tuple[str, ...] = ()
+    visit_date: date | None = None
+    start_time: time | None = None
+    end_time: time | None = None
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    space_id: str
+    name: str
+    library: str
+    source_url: str
+    capacity: int | None = None
+    description: str = ""
+    matched_required: tuple[str, ...] = ()
+    matched_preferred: tuple[str, ...] = ()
+    score: float = 0.0
+
+
+def search_spaces(request: SearchRequest) -> list[SearchResult]:
+    """Return ranked catalog matches for the Streamlit app."""
+    matches = search_catalog(
+        request.query,
+        group_size=request.min_capacity,
+        visit_date=request.visit_date.isoformat() if request.visit_date else "",
+        start_time=request.start_time.strftime("%H:%M") if request.start_time else "",
+        end_time=request.end_time.strftime("%H:%M") if request.end_time else "",
+        must_have=request.required,
+        nice_to_have=request.preferred,
+    )
+    required = tuple(dict.fromkeys(request.required))
+    preferred = tuple(key for key in dict.fromkeys(request.preferred) if key not in required)
+    return [
+        SearchResult(
+            space_id=space["id"],
+            name=space["name"],
+            library=space["building"],
+            source_url=space["source"],
+            capacity=space["capacity"],
+            description=space["description"],
+            matched_required=required,
+            matched_preferred=tuple(
+                key for key in preferred
+                if space["features"].get(key) is True
+            ),
+            score=space["score"],
+        )
+        for space in matches
+    ]
