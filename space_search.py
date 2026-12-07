@@ -128,6 +128,8 @@ LIBRARY_ALIASES = {
     "foster": LIBRARY_NAMES["foster business library"],
     "foster business": LIBRARY_NAMES["foster business library"],
     "odegaard": LIBRARY_NAMES["odegaard undergraduate library"],
+    "engineering": LIBRARY_NAMES["engineering library"],
+    "health sciences": LIBRARY_NAMES["health sciences library"],
 }
 LIBRARY_PATTERN = "|".join(
     re.escape(name) for name in sorted(LIBRARY_ALIASES, key=len, reverse=True)
@@ -196,6 +198,128 @@ def visit_minutes(visit_date, start_time, end_time):
     return start, end
 
 
+FEATURE_TERMS = {
+    "outlets": r"(?:power\s+)?outlets?|power\s+sockets?",
+    "whiteboard": r"white\s*boards?",
+    "display": r"(?:display|screen|monitor)s?",
+    "computer": r"computers?",
+    "accessible": r"(?:wheelchair\s+)?accessible",
+    "conversation": r"(?:can|allowed\s+to)\s+talk|talking\s+allowed|conversation\s+allowed",
+    "quiet": r"designated\s+quiet(?:\s+area)?",
+}
+FEATURE_PATTERN = "|".join(f"(?:{pattern})" for pattern in FEATURE_TERMS.values())
+ITEM = rf"(?:(?:a|an|the)\s+)?(?:{FEATURE_PATTERN})\b"
+FEATURE_CLAUSE = re.compile(
+    rf"\b(?P<cue>prefer(?:\s+to\s+have)?|preferably|nice\s+to\s+have|ideally(?:\s+with)?|"
+    rf"must\s+have|need(?:s)?|require(?:s)?|(?:that\s+)?(?:has|have)|with)\s+"
+    rf"(?P<items>{ITEM}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){ITEM})*)"
+)
+OPTIONAL_SUFFIX = re.compile(
+    rf"(?P<item>{ITEM})\s+(?:would be (?:nice|helpful|great)|is optional|preferred)\b"
+)
+IN_LIBRARY = re.compile(rf"\b(?:in|at)\s+({LIBRARY_PATTERN})(?!\w)")
+COMMA_LIBRARY = re.compile(rf",\s*({LIBRARY_PATTERN})(?=\s*[,;]|$)")
+WINDOW_REQUEST = re.compile(
+    r"\b(?:with\s+|and\s+|(?:that\s+)?has\s+|preferably\s+)?"
+    r"(?:(?:a|the)\s+)?(?:natural light|windows?)(?:\s+would be nice)?\b"
+)
+CAPACITY_PHRASE = re.compile(
+    r"\b(?:for\s+(?:a\s+group\s+of\s+)?|(?:seats|fits)\s+)"
+    r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+    r"\s*(?:people|students|persons?|seats?)?\b"
+)
+NUMBER_WORDS = dict(zip("one two three four five six seven eight nine ten".split(), range(1, 11)))
+STUDY_ROOMS = re.compile(r"(?:(quiet|group|team)\s+)?(?:study\s+)?rooms?\b")
+ROOM_NAME = re.compile(r"^(?:study\s+)?room\b", re.IGNORECASE)
+QUERY_FILLER = re.compile(
+    r"^(?:please\s+)?(?:(?:i|we)\s+(?:need|want|am looking for|are looking for)|"
+    r"(?:can you\s+)?(?:find|show)\s+(?:me|us)|(?:find|show)|looking for)\s+"
+)
+TIME_CUE = re.compile(
+    r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|\d{1,2}\s*[-–]\s*\d{1,2}|\d{1,2}:\d{2}|\d{1,2}\s*[ap]\.?m\.?|"
+    r"today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"
+)
+
+
+def interpret_query(query, must_have=(), nice_to_have=(), group_size=0):
+    """Turn supported clauses into filters before ranking the remaining words."""
+    keywords, library = split_library_query(query)
+    if TIME_CUE.search(keywords):
+        raise ValueError("Put dates and times in the visit filters, then remove them from your search text.")
+    if re.search(rf"\bnear\s+(?:{LIBRARY_PATTERN})(?!\w)", keywords):
+        raise ValueError("Distance search isn't supported. Try 'in' followed by the library name.")
+    if re.search(r"\b(?:without|no|not|except|neither|excluding|or)\b|\b\w+n['’]t\b", keywords):
+        raise ValueError("Search text doesn't support exclusions or either/or conditions. Try a positive requirement or search each option separately.")
+
+    def take_library(match):
+        nonlocal library
+        found = LIBRARY_ALIASES[match[1]]
+        if library and found != library:
+            raise ValueError("Search one library at a time.")
+        library = found
+        return " "
+
+    keywords = COMMA_LIBRARY.sub(take_library, keywords)
+    keywords = IN_LIBRARY.sub(take_library, keywords)
+    for match in CAPACITY_PHRASE.finditer(keywords):
+        value = match[1]
+        group_size = max(group_size, NUMBER_WORDS[value] if value in NUMBER_WORDS else int(value))
+    keywords = CAPACITY_PHRASE.sub(" ", keywords)
+
+    required = list(dict.fromkeys(must_have))
+    preferred = list(dict.fromkeys(nice_to_have))
+
+    def add_features(text, destination):
+        for key, pattern in FEATURE_TERMS.items():
+            if re.search(rf"\b(?:{pattern})\b", text) and key not in destination:
+                destination.append(key)
+
+    def take_optional(match):
+        add_features(match["item"], preferred)
+        return " "
+
+    def take_clause(match):
+        cue = match["cue"].split()[0]
+        add_features(match["items"], preferred if cue in {"prefer", "preferably", "nice", "ideally"} else required)
+        return " "
+
+    keywords = OPTIONAL_SUFFIX.sub(take_optional, keywords)
+    keywords = FEATURE_CLAUSE.sub(take_clause, keywords)
+    keywords = WINDOW_REQUEST.sub(" ", keywords)
+    keywords = re.sub(r"(?:\s*[,;]?\s*)\bplease\s*$", "", keywords)
+    keywords = re.sub(r"\b(?:that|with)\s*$", "", keywords)
+    keywords = QUERY_FILLER.sub("", keywords.strip())
+    keywords = re.sub(r"[,;]+|\b(?:and|but)\s*$", " ", keywords)
+    keywords = re.sub(r"^(?:a|an|the)\s+", "", " ".join(keywords.split()))
+    if keywords in {"a", "an", "the", "place", "spot", "space", "study space", "study spot",
+                    "i", "we", "i need", "we need", "i want", "we want", "find", "find me"}:
+        keywords = ""
+    compact = re.fullmatch(
+        rf"(?P<room>(?:(?:quiet|group|team)\s+)?(?:study\s+)?rooms?)\s+"
+        rf"(?P<items>{ITEM}(?:\s+(?:and\s+)?{ITEM})*)", keywords,
+    )
+    if compact:
+        add_features(compact["items"], required)
+        keywords = compact["room"]
+    room = STUDY_ROOMS.match(keywords)
+    if room:
+        mode = room[1]
+        if mode:
+            required.append("quiet" if mode == "quiet" else "group_study")
+        keywords = keywords[room.end():].strip()
+        keywords = re.sub(r"^(?:and|but)\s+", "", keywords).strip()
+    return keywords, library, bool(room), tuple(dict.fromkeys(required)), tuple(
+        key for key in preferred if key not in required
+    ), group_size
+
+
+def is_study_room(space):
+    return space.get("space_type") == "room" or (
+        space.get("space_type") == "bookable_room_or_booth"
+        and bool(ROOM_NAME.match(space["name"]))
+    )
+
+
 def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
                   end_time="", must_have=(), nice_to_have=(), ranking="hybrid"):
     """Filter keyword candidates and rank them by relevance and preferences."""
@@ -204,21 +328,24 @@ def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
     if ranking not in {"keyword", "bm25", "hybrid"}:
         raise ValueError("Unknown ranking method.")
     visit = visit_minutes(visit_date, start_time, end_time)
-    required = set(must_have)
-    preferred = set(nice_to_have)
+    keywords, library, rooms_only, required, preferred, group_size = interpret_query(
+        keywords, must_have, nice_to_have, group_size
+    )
+    required, preferred = set(required), set(preferred)
     if (required | preferred).difference(FEATURES):
         raise ValueError("Choose facilities from the listed options.")
     preferred -= required
     if ranking != "hybrid":
         preferred.clear()
 
-    keywords, library = split_library_query(keywords)
     if library:
         keywords = re.sub(r"\bquiet(?:\s+(?:spaces?|rooms?|areas?))?\b(?!\s+stud)", "quiet study", keywords)
 
     results = []
     for space in SPACE_INDEX.search(keywords, keyword_overlap=ranking == "keyword"):
         if library and space["building"] != library:
+            continue
+        if rooms_only and not is_study_room(space):
             continue
         capacity = space["capacity"]
         if group_size and (capacity is None or capacity < group_size):

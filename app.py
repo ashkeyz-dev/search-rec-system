@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from html import escape
 from urllib.parse import urlencode, urlsplit
@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlsplit
 import streamlit as st
 
 from search import FEATURE_LABELS, SearchRequest, search_spaces
-from space_search import split_library_query
+from space_search import WINDOW_REQUEST, interpret_query
 
 
 STYLES = """
@@ -176,20 +176,27 @@ def show_results(matches, request):
     summary = []
     if request.query.strip():
         summary.append(f'Keywords: “{request.query.strip()}”')
-    _, library = split_library_query(request.query)
+    remaining, library, rooms_only, required, preferred, seats = interpret_query(
+        request.query, request.required, request.preferred, request.min_capacity
+    )
+    if rooms_only:
+        summary.append("Space type: Study rooms")
     if library:
         summary.append(f"Library: {library}")
-    if request.min_capacity:
-        summary.append(f"Seats needed: {request.min_capacity}")
+    if seats:
+        summary.append(f"Seats needed: {seats}")
     if request.visit_date:
         summary.append(f"{request.visit_date:%b %d} · {request.start_time:%H:%M}–{request.end_time:%H:%M} PT")
-    if request.required:
-        summary.append("Must have: " + ", ".join(map(label, request.required)))
-    preferred = tuple(key for key in request.preferred if key not in request.required)
+    if required:
+        summary.append("Must have: " + ", ".join(map(label, required)))
     if preferred:
         summary.append("Nice to have: " + ", ".join(map(label, preferred)))
     for item in summary:
         st.text(item)
+    if WINDOW_REQUEST.search(request.query.casefold()):
+        st.warning("Window or natural-light requests cannot be verified from the catalog and were not used as filters.")
+    if remaining and rooms_only:
+        st.caption(f"Other words were used for keyword matching: {remaining}")
     if request.visit_date:
         without_hours = search_spaces(replace(
             request, visit_date=None, start_time=None, end_time=None
@@ -219,7 +226,7 @@ def show_results(matches, request):
         if any(space.estimated_hours for space in matches):
             st.warning("Estimated hours repeat the last saved schedule for that weekday. Check UW hours before visiting, especially on holidays or during breaks.")
         st.caption("Opening hours do not confirm that a room is available to book.")
-    view = st.radio("View results", ("By library", "Best matches"), horizontal=True)
+    view = st.radio("View results", ("Best matches", "By library"), horizontal=True)
     if view == "Best matches":
         st.caption("All spaces in search rank order.")
         page = 1
@@ -258,6 +265,27 @@ def set_query(query):
     st.session_state.study_query = query
 
 
+def reset_search():
+    for key in ("study_query", "study_size", "study_day", "study_start",
+                "study_end", "study_required", "study_preferred",
+                "search_response", "results_page"):
+        st.session_state.pop(key, None)
+
+
+def load_example():
+    reset_search()
+    next_tuesday = today + timedelta(days=(1 - today.weekday()) % 7)
+    st.session_state.update({
+        "study_query": "group study",
+        "study_size": 4,
+        "study_day": next_tuesday,
+        "study_start": time(18),
+        "study_end": time(20),
+        "study_required": ["outlets", "conversation"],
+        "study_preferred": ["whiteboard"],
+    })
+
+
 with search:
     st.markdown('<p class="quick-label">Try a search</p>', unsafe_allow_html=True)
     for column, example in zip(st.columns(3), ("Quiet study", "Group study", "Whiteboards")):
@@ -267,28 +295,34 @@ with search:
             help="Fills the search box. Select Find spaces to see results.",
         )
 
+    example, clear = st.columns(2)
+    example.button("Load group-study example", on_click=load_example,
+                   help="Fills in a Tuesday evening search. Select Find spaces to run it.")
+    clear.button("Clear search", on_click=reset_search)
+
     with st.form("study_space_search"):
         query = st.text_input(
             "Search study spaces", placeholder="e.g., quiet study in Odegaard",
             key="study_query",
+            help="Try study room in Foster for four people with outlets, whiteboard would be nice. Use the visit filters for dates and times.",
         )
         with st.expander("Visit details and filters"):
             size, day, start, end = st.columns(4)
-            group_size = size.number_input("Seats needed (0 = any)", min_value=0, value=0, step=1)
+            group_size = size.number_input("Seats needed (0 = any)", min_value=0, value=0, step=1, key="study_size")
             visit_date = day.date_input(
                 "Visit date", value=None, min_value=today,
-                max_value=today + timedelta(days=365),
+                max_value=today + timedelta(days=365), key="study_day",
             )
-            start_time = start.time_input("Start", value=None, step=1800)
-            end_time = end.time_input("End", value=None, step=1800)
+            start_time = start.time_input("Start", value=None, step=1800, key="study_start")
+            end_time = end.time_input("End", value=None, step=1800, key="study_end")
             st.caption("Optional: enter all three fields to filter by hours (Pacific time). End at 00:00 means midnight at the end of your visit date.")
             must, nice = st.columns(2)
             required = must.multiselect(
-                "Must have", features, format_func=FEATURE_LABELS.__getitem__,
+                "Must have", features, key="study_required", format_func=FEATURE_LABELS.__getitem__,
                 help="Spaces without documented or supported matches for these options are excluded.",
             )
             preferred = nice.multiselect(
-                "Nice to have", features, format_func=FEATURE_LABELS.__getitem__,
+                "Nice to have", features, key="study_preferred", format_func=FEATURE_LABELS.__getitem__,
                 help="Matching preferences improve a space’s rank.",
             )
         submitted = st.form_submit_button("Find spaces", type="primary")
