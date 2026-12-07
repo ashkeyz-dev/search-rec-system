@@ -27,6 +27,27 @@ class QueryIntentTests(unittest.TestCase):
                     expected = current
                 self.assertEqual(current, expected)
 
+    def test_outlets_and_room_requirements_survive_sentence_variations(self):
+        expected = [row["id"] for row in search_spaces("study room with outlets")]
+        self.assertTrue(expected)
+        for query in ("a study room that has outlets", "study room with outlets please",
+                      "study room with outlets and a window"):
+            with self.subTest(query=query):
+                self.assertEqual([row["id"] for row in search_spaces(query)], expected)
+        foster = search_spaces("study room, Foster, with outlets")
+        self.assertTrue(foster)
+        self.assertEqual({row["building"] for row in foster}, {"Foster Business Library"})
+        self.assertTrue(all(row["id"] in expected for row in foster))
+
+    def test_preferably_keeps_outlets_optional(self):
+        query = "study room for four people with a whiteboard and preferably outlets"
+        matches = app_search(SearchRequest(query=query))
+        self.assertTrue(matches)
+        self.assertTrue(all(row.capacity >= 4 and row.matched_required == ("whiteboard",)
+                            for row in matches))
+        self.assertEqual(matches[0].matched_preferred, ("outlets",))
+        self.assertTrue(any(not row.matched_preferred for row in matches))
+
     def test_preference_keeps_rooms_without_outlets(self):
         required = app_search(SearchRequest(query="study room with outlets"))
         preferred = app_search(SearchRequest(query="study room, prefer to have outlets"))

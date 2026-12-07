@@ -8,5 +8,9 @@
   {"id":"screen-engineering","task":"Find a four-seat space at Engineering with a display; a whiteboard is optional.","query":"screen in Engineering Library","filters":{"group_size":4,"must_have":["display"],"nice_to_have":["whiteboard"]}},
   {"id":"solo-power","task":"Find a space with outlets for the full Dec 23, 8:30 a.m.–6:30 p.m. visit.","query":"","filters":{"group_size":1,"visit_date":"2026-12-23","start_time":"08:30","end_time":"18:30","must_have":["outlets"]}},
   {"id":"designated-quiet","task":"Find a designated quiet area for solo reading.","query":"","filters":{"must_have":["quiet"]}},
-  {"id":"no-match","task":"Find a space for 100 with a whiteboard. Verify the app returns no matches.","query":"","filters":{"group_size":100,"must_have":["whiteboard"]},"expect_empty":true}
+  {"id":"no-match","task":"Find a space for 100 with a whiteboard. Verify the app returns no matches.","query":"","filters":{"group_size":100,"must_have":["whiteboard"]},"expect_empty":true},
+  {"id":"room-that-has-outlets","task":"Find a study room with outlets.","query":"a study room that has outlets","expected":{"rooms_only":true,"must_have":["outlets"]},"expect_nonempty":true},
+  {"id":"foster-room-with-outlets","task":"Find a study room in Foster with outlets.","query":"study room, Foster, with outlets","expected":{"rooms_only":true,"library":"Foster Business Library","must_have":["outlets"]},"expect_nonempty":true},
+  {"id":"room-with-unverified-window","task":"Find a study room with outlets; the catalog cannot confirm windows.","query":"study room with outlets and a window","expected":{"rooms_only":true,"must_have":["outlets"]},"expect_nonempty":true},
+  {"id":"room-prefer-outlets","task":"Find a room for four with a whiteboard; outlets are optional.","query":"study room for four people with a whiteboard and preferably outlets","expected":{"rooms_only":true,"group_size":4,"must_have":["whiteboard"],"nice_to_have":["outlets"]},"expect_nonempty":true}
 ]

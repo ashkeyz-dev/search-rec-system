@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlsplit
 import streamlit as st
 
 from search import FEATURE_LABELS, SearchRequest, search_spaces
-from space_search import interpret_query
+from space_search import WINDOW_REQUEST, interpret_query
 
 
 STYLES = """
@@ -176,7 +176,7 @@ def show_results(matches, request):
     summary = []
     if request.query.strip():
         summary.append(f'Keywords: “{request.query.strip()}”')
-    _, library, rooms_only, required, preferred, seats = interpret_query(
+    remaining, library, rooms_only, required, preferred, seats = interpret_query(
         request.query, request.required, request.preferred, request.min_capacity
     )
     if rooms_only:
@@ -193,6 +193,10 @@ def show_results(matches, request):
         summary.append("Nice to have: " + ", ".join(map(label, preferred)))
     for item in summary:
         st.text(item)
+    if WINDOW_REQUEST.search(request.query.casefold()):
+        st.warning("Window or natural-light requests cannot be verified from the catalog and were not used as filters.")
+    if remaining and rooms_only:
+        st.caption(f"Other words were used for keyword matching: {remaining}")
     if request.visit_date:
         without_hours = search_spaces(replace(
             request, visit_date=None, start_time=None, end_time=None

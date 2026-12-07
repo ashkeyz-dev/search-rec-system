@@ -210,21 +210,26 @@ FEATURE_TERMS = {
 FEATURE_PATTERN = "|".join(f"(?:{pattern})" for pattern in FEATURE_TERMS.values())
 ITEM = rf"(?:(?:a|an|the)\s+)?(?:{FEATURE_PATTERN})\b"
 FEATURE_CLAUSE = re.compile(
-    rf"\b(?P<cue>prefer(?:\s+to\s+have)?|nice\s+to\s+have|ideally(?:\s+with)?|"
-    rf"must\s+have|need(?:s)?|require(?:s)?|with)\s+"
+    rf"\b(?P<cue>prefer(?:\s+to\s+have)?|preferably|nice\s+to\s+have|ideally(?:\s+with)?|"
+    rf"must\s+have|need(?:s)?|require(?:s)?|(?:that\s+)?(?:has|have)|with)\s+"
     rf"(?P<items>{ITEM}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){ITEM})*)"
 )
 OPTIONAL_SUFFIX = re.compile(
     rf"(?P<item>{ITEM})\s+(?:would be (?:nice|helpful|great)|is optional|preferred)\b"
 )
 IN_LIBRARY = re.compile(rf"\b(?:in|at)\s+({LIBRARY_PATTERN})(?!\w)")
+COMMA_LIBRARY = re.compile(rf",\s*({LIBRARY_PATTERN})(?=\s*[,;]|$)")
+WINDOW_REQUEST = re.compile(
+    r"\b(?:with\s+|and\s+|(?:that\s+)?has\s+|preferably\s+)?"
+    r"(?:(?:a|the)\s+)?(?:natural light|windows?)(?:\s+would be nice)?\b"
+)
 CAPACITY_PHRASE = re.compile(
     r"\b(?:for\s+(?:a\s+group\s+of\s+)?|(?:seats|fits)\s+)"
     r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
     r"\s*(?:people|students|persons?|seats?)?\b"
 )
 NUMBER_WORDS = dict(zip("one two three four five six seven eight nine ten".split(), range(1, 11)))
-STUDY_ROOMS = re.compile(r"(?:(quiet|group|team)\s+)?(?:study\s+)?rooms?$")
+STUDY_ROOMS = re.compile(r"(?:(quiet|group|team)\s+)?(?:study\s+)?rooms?\b")
 ROOM_NAME = re.compile(r"^(?:study\s+)?room\b", re.IGNORECASE)
 QUERY_FILLER = re.compile(
     r"^(?:please\s+)?(?:(?:i|we)\s+(?:need|want|am looking for|are looking for)|"
@@ -254,6 +259,7 @@ def interpret_query(query, must_have=(), nice_to_have=(), group_size=0):
         library = found
         return " "
 
+    keywords = COMMA_LIBRARY.sub(take_library, keywords)
     keywords = IN_LIBRARY.sub(take_library, keywords)
     for match in CAPACITY_PHRASE.finditer(keywords):
         value = match[1]
@@ -274,11 +280,14 @@ def interpret_query(query, must_have=(), nice_to_have=(), group_size=0):
 
     def take_clause(match):
         cue = match["cue"].split()[0]
-        add_features(match["items"], preferred if cue in {"prefer", "nice", "ideally"} else required)
+        add_features(match["items"], preferred if cue in {"prefer", "preferably", "nice", "ideally"} else required)
         return " "
 
     keywords = OPTIONAL_SUFFIX.sub(take_optional, keywords)
     keywords = FEATURE_CLAUSE.sub(take_clause, keywords)
+    keywords = WINDOW_REQUEST.sub(" ", keywords)
+    keywords = re.sub(r"(?:\s*[,;]?\s*)\bplease\s*$", "", keywords)
+    keywords = re.sub(r"\b(?:that|with)\s*$", "", keywords)
     keywords = QUERY_FILLER.sub("", keywords.strip())
     keywords = re.sub(r"[,;]+|\b(?:and|but)\s*$", " ", keywords)
     keywords = re.sub(r"^(?:a|an|the)\s+", "", " ".join(keywords.split()))
@@ -292,15 +301,23 @@ def interpret_query(query, must_have=(), nice_to_have=(), group_size=0):
     if compact:
         add_features(compact["items"], required)
         keywords = compact["room"]
-    room = STUDY_ROOMS.fullmatch(keywords)
+    room = STUDY_ROOMS.match(keywords)
     if room:
         mode = room[1]
         if mode:
             required.append("quiet" if mode == "quiet" else "group_study")
-        keywords = ""
+        keywords = keywords[room.end():].strip()
+        keywords = re.sub(r"^(?:and|but)\s+", "", keywords).strip()
     return keywords, library, bool(room), tuple(dict.fromkeys(required)), tuple(
         key for key in preferred if key not in required
     ), group_size
+
+
+def is_study_room(space):
+    return space.get("space_type") == "room" or (
+        space.get("space_type") == "bookable_room_or_booth"
+        and bool(ROOM_NAME.match(space["name"]))
+    )
 
 
 def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
@@ -328,10 +345,7 @@ def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
     for space in SPACE_INDEX.search(keywords, keyword_overlap=ranking == "keyword"):
         if library and space["building"] != library:
             continue
-        if rooms_only and not (space.get("space_type") == "room" or (
-            space.get("space_type") == "bookable_room_or_booth"
-            and ROOM_NAME.match(space["name"])
-        )):
+        if rooms_only and not is_study_room(space):
             continue
         capacity = space["capacity"]
         if group_size and (capacity is None or capacity < group_size):
