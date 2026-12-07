@@ -24,7 +24,7 @@ After applying required filters, the app normalizes keyword relevance by dividin
 
 When both a keyword query and preferences are supplied, the final score combines **75% keyword relevance** and **25% preference match**. If only one is supplied, the app uses that score directly.
 
-Run `python evaluate.py` to compare keyword overlap, BM25, and BM25 with preferences. Detailed results are written to `results/scenario_metrics.csv`.
+Run `python3 evaluate.py` to compare BM25 alone, BM25 with required filters, and BM25 with required filters and preference ranking. Detailed results are written to `results/scenario_metrics.csv`. Run `python3 ranking_demo.py` to print the three rankings for a full-sentence variant of the Engineering Library screen scenario.
 
 ## Quiet and group study
 
