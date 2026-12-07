@@ -1,2 +1,7 @@
-__pycache__/space_search.cpython-314.pyc
-__pycache__/search.cpython-314.pyc
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+.env
+.streamlit/secrets.toml
