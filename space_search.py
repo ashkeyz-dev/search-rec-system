@@ -90,7 +90,7 @@ class SpaceIndex:
             for term, frequency in self.document_frequencies.items()
         }
 
-    def search(self, keywords="", *, keyword_overlap=False):
+    def search(self, keywords="", *, keyword_overlap=False, require_study_modes=True):
         """Return candidate spaces with keyword_score, ready for filtering."""
         if not keywords.strip():
             return [
@@ -113,7 +113,8 @@ class SpaceIndex:
         return [
             dict(deepcopy(self._spaces[space_id]), keyword_score=scores[space_id])
             for space_id in sorted(scores, key=lambda key: (-scores[key], key))
-            if all(self._spaces[space_id]["features"].get(mode) is True for mode in modes)
+            if not require_study_modes
+            or all(self._spaces[space_id]["features"].get(mode) is True for mode in modes)
         ]
 
 
@@ -320,13 +321,20 @@ def is_study_room(space):
     )
 
 
+def ranking_keywords(keywords, library):
+    if library:
+        keywords = re.sub(r"\bquiet(?:\s+(?:spaces?|rooms?|areas?))?\b(?!\s+stud)", "quiet study", keywords)
+
+    return keywords
+
+
 def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
                   end_time="", must_have=(), nice_to_have=(), ranking="hybrid",
                   intent=None):
     """Filter keyword candidates and rank them by relevance and preferences."""
     if type(group_size) is not int or group_size < 0:
         raise ValueError("Group size must be a nonnegative integer.")
-    if ranking not in {"keyword", "bm25", "hybrid"}:
+    if ranking not in {"keyword", "bm25_alone", "bm25", "hybrid"}:
         raise ValueError("Unknown ranking method.")
     visit = visit_minutes(visit_date, start_time, end_time)
     if intent is None:
@@ -339,11 +347,15 @@ def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
     if ranking != "hybrid":
         preferred.clear()
 
-    if library:
-        keywords = re.sub(r"\bquiet(?:\s+(?:spaces?|rooms?|areas?))?\b(?!\s+stud)", "quiet study", keywords)
+    keywords = ranking_keywords(keywords, library)
+    filtered = ranking != "bm25_alone"
+    if not filtered:
+        library, rooms_only, required, group_size, visit = None, False, (), 0, None
 
     results = []
-    for space in SPACE_INDEX.search(keywords, keyword_overlap=ranking == "keyword"):
+    for space in SPACE_INDEX.search(
+        keywords, keyword_overlap=ranking == "keyword", require_study_modes=filtered,
+    ):
         if library and space["building"] != library:
             continue
         if rooms_only and not is_study_room(space):
