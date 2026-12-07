@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlsplit
 import streamlit as st
 
 from search import FEATURE_LABELS, SearchRequest, search_spaces
-from space_search import WINDOW_REQUEST, interpret_query
+from space_search import LIBRARY_ALIASES, WINDOW_REQUEST, interpret_query
 
 
 STYLES = """
@@ -176,9 +176,7 @@ def show_results(matches, request):
     summary = []
     if request.query.strip():
         summary.append(f'Keywords: “{request.query.strip()}”')
-    remaining, library, rooms_only, required, preferred, seats = interpret_query(
-        request.query, request.required, request.preferred, request.min_capacity
-    )
+    remaining, library, rooms_only, required, preferred, seats = request.intent()
     if rooms_only:
         summary.append("Space type: Study rooms")
     if library:
@@ -261,22 +259,40 @@ features = sorted(
 )
 today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
 
+def parse_query():
+    state = st.session_state
+    state.pop("search_response", None)
+    state.pop("query_error", None)
+    try:
+        keywords, library, rooms_only, required, preferred, seats = interpret_query(state.study_query)
+    except ValueError as error:
+        state.query_error = str(error)
+        return
+
+    state.update(
+        study_keywords=keywords, study_library=library, study_rooms_only=rooms_only,
+        study_size=seats, study_required=list(required), study_preferred=list(preferred),
+    )
+
+
 def set_query(query):
     st.session_state.study_query = query
+    parse_query()
 
 
 def reset_search():
     for key in ("study_query", "study_size", "study_day", "study_start",
                 "study_end", "study_required", "study_preferred",
-                "search_response", "results_page"):
+                "study_keywords", "study_library", "study_rooms_only",
+                "query_error", "search_response", "results_page"):
         st.session_state.pop(key, None)
 
 
 def load_example():
     reset_search()
     next_tuesday = today + timedelta(days=(1 - today.weekday()) % 7)
+    set_query("group study")
     st.session_state.update({
-        "study_query": "group study",
         "study_size": 4,
         "study_day": next_tuesday,
         "study_start": time(18),
@@ -300,13 +316,26 @@ with search:
                    help="Fills in a Tuesday evening search. Select Find spaces to run it.")
     clear.button("Clear search", on_click=reset_search)
 
+    query = st.text_input(
+        "Search study spaces", placeholder="e.g., quiet study in Odegaard",
+        key="study_query", on_change=parse_query,
+        help="Press Enter or click outside the search box to review the parsed filters. Enter visit dates and times below.",
+    )
+    query_error = st.session_state.get("query_error")
+    if query_error:
+        st.error(query_error)
+
     with st.form("study_space_search"):
-        query = st.text_input(
-            "Search study spaces", placeholder="e.g., quiet study in Odegaard",
-            key="study_query",
-            help="Try study room in Foster for four people with outlets, whiteboard would be nice. Use the visit filters for dates and times.",
-        )
-        with st.expander("Visit details and filters"):
+        with st.expander("Visit details and filters", expanded=True):
+            keywords = st.session_state.get("study_keywords", "")
+            if keywords and not query_error:
+                st.text(f"Keywords: {keywords}")
+            location, space_type = st.columns(2)
+            library = location.selectbox(
+                "Library", [None, *sorted(set(LIBRARY_ALIASES.values()))],
+                format_func=lambda value: value or "Any library", key="study_library",
+            )
+            rooms_only = space_type.checkbox("Study rooms only", key="study_rooms_only")
             size, day, start, end = st.columns(4)
             group_size = size.number_input("Seats needed (0 = any)", min_value=0, value=0, step=1, key="study_size")
             visit_date = day.date_input(
@@ -325,7 +354,7 @@ with search:
                 "Nice to have", features, key="study_preferred", format_func=FEATURE_LABELS.__getitem__,
                 help="Matching preferences improve a space’s rank.",
             )
-        submitted = st.form_submit_button("Find spaces", type="primary")
+        submitted = st.form_submit_button("Find spaces", type="primary", disabled=bool(query_error))
 
     if submitted:
         st.session_state.pop("results_page", None)
@@ -333,6 +362,7 @@ with search:
             query=query, min_capacity=group_size, required=tuple(required),
             preferred=tuple(preferred), visit_date=visit_date,
             start_time=start_time, end_time=end_time,
+            keywords=keywords, library=library, rooms_only=rooms_only,
         )
         try:
             st.session_state.search_response = (request, search_spaces(request))

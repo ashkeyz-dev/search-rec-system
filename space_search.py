@@ -321,16 +321,17 @@ def is_study_room(space):
 
 
 def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
-                  end_time="", must_have=(), nice_to_have=(), ranking="hybrid"):
+                  end_time="", must_have=(), nice_to_have=(), ranking="hybrid",
+                  intent=None):
     """Filter keyword candidates and rank them by relevance and preferences."""
     if type(group_size) is not int or group_size < 0:
         raise ValueError("Group size must be a nonnegative integer.")
     if ranking not in {"keyword", "bm25", "hybrid"}:
         raise ValueError("Unknown ranking method.")
     visit = visit_minutes(visit_date, start_time, end_time)
-    keywords, library, rooms_only, required, preferred, group_size = interpret_query(
-        keywords, must_have, nice_to_have, group_size
-    )
+    if intent is None:
+        intent = interpret_query(keywords, must_have, nice_to_have, group_size)
+    keywords, library, rooms_only, required, preferred, group_size = intent
     required, preferred = set(required), set(preferred)
     if (required | preferred).difference(FEATURES):
         raise ValueError("Choose facilities from the listed options.")

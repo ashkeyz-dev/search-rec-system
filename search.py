@@ -24,6 +24,15 @@ class SearchRequest:
     visit_date: date | None = None
     start_time: time | None = None
     end_time: time | None = None
+    keywords: str | None = None
+    library: str | None = None
+    rooms_only: bool = False
+
+    def intent(self):
+        if self.keywords is None:
+            return interpret_query(self.query, self.required, self.preferred, self.min_capacity)
+        preferred = tuple(key for key in self.preferred if key not in self.required)
+        return self.keywords, self.library, self.rooms_only, self.required, preferred, self.min_capacity
 
 
 @dataclass(frozen=True)
@@ -48,18 +57,15 @@ class SearchResult:
 
 def search_spaces(request: SearchRequest) -> list[SearchResult]:
     """Return ranked catalog matches for the Streamlit app."""
+    intent = request.intent()
     matches = search_catalog(
-        request.query,
+        intent=intent,
         group_size=request.min_capacity,
         visit_date=request.visit_date.isoformat() if request.visit_date else "",
         start_time=request.start_time.strftime("%H:%M") if request.start_time else "",
         end_time=request.end_time.strftime("%H:%M") if request.end_time else "",
-        must_have=request.required,
-        nice_to_have=request.preferred,
     )
-    _, _, _, required, preferred, _ = interpret_query(
-        request.query, request.required, request.preferred
-    )
+    _, _, _, required, preferred, _ = intent
     return [
         SearchResult(
             space_id=space["id"],
