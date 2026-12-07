@@ -14,7 +14,9 @@ def show_space(space):
     capacity = space.capacity if space.capacity is not None else "Unknown"
     st.caption(f"{space.library} · Capacity {capacity}")
     if space.description:
-        st.text(space.description)
+        st.write(space.description)
+    if space.study_modes:
+        st.caption("Suggested uses: " + ", ".join(FEATURE_LABELS[key] for key in space.study_modes))
     if space.matched_required:
         st.text("Must-haves matched — " + ", ".join(
             FEATURE_LABELS[key] for key in space.matched_required
@@ -57,7 +59,9 @@ with search:
             )
             start_time = start_col.time_input("Start time", value=None, step=60)
             end_time = end_col.time_input("End time", value=None, step=60)
-            st.caption("Visit times are in Pacific time.")
+            st.caption(
+                f"Pacific time. Published hours covered: {FIRST_VISIT_DATE} to {LAST_VISIT_DATE}."
+            )
             required = st.multiselect("Must have", features, format_func=FEATURE_LABELS.__getitem__)
             preferred = st.multiselect("Nice to have", features, format_func=FEATURE_LABELS.__getitem__)
         submitted = st.form_submit_button("Search")
@@ -110,4 +114,9 @@ with results:
 with about:
     st.subheader("How it works")
     st.write("Must-haves determine which spaces qualify. Nice-to-haves help order the matches.")
-    st.caption("Published hours will help plan a visit. They do not guarantee a free seat.")
+    st.write(
+        "A room or booth can suit quiet individual study and group study. "
+        "Suggested uses are based on space type and capacity and do not guarantee current noise levels. "
+        "Use Designated quiet area or Conversation allowed (documented) for source-backed filters."
+    )
+    st.caption("Published hours help plan a visit. They do not guarantee a free seat.")

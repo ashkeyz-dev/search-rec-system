@@ -4,10 +4,13 @@ from datetime import date, time
 from space_search import FEATURES, search_spaces as search_catalog
 
 
-FEATURE_LABELS = {
-    key: "Can talk" if key == "conversation" else key.replace("_", " ").capitalize()
-    for key in FEATURES
-}
+FEATURE_LABELS = {key: key.replace("_", " ").capitalize() for key in FEATURES}
+FEATURE_LABELS.update(
+    quiet="Designated quiet area",
+    quiet_study="Suitable for quiet study",
+    group_study="Suitable for group study",
+    conversation="Conversation allowed (documented)",
+)
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,7 @@ class SearchResult:
     matched_required: tuple[str, ...] = ()
     matched_preferred: tuple[str, ...] = ()
     score: float = 0.0
+    study_modes: tuple[str, ...] = ()
 
 
 def search_spaces(request: SearchRequest) -> list[SearchResult]:
@@ -61,6 +65,10 @@ def search_spaces(request: SearchRequest) -> list[SearchResult]:
                 if space["features"].get(key) is True
             ),
             score=space["score"],
+            study_modes=tuple(
+                key for key in ("quiet_study", "group_study")
+                if space["features"].get(key) is True
+            ),
         )
         for space in matches
     ]
