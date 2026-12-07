@@ -25,6 +25,7 @@ def tokenize(text):
 
 
 def study_modes(space):
+    """App suitability labels, separate from UW's noise and conversation facts."""
     features = space["features"]
     kind = space.get("space_type")
     room_or_booth = kind in {"bookable_room_or_booth", "room", "pod", "booth"}
@@ -45,7 +46,10 @@ def query_modes(keywords):
             text = phrase.sub(f" {mode} ", text)
     return text, modes
 
+
 class SpaceIndex:
+    """Build corpus statistics once and reuse them for every query."""
+
     def __init__(self, spaces):
         self._spaces = {}
         self.postings = {}
@@ -96,7 +100,6 @@ class SpaceIndex:
 
         query, modes = query_modes(keywords)
         query_terms = dict.fromkeys(tokenize(query))
-
         scores = {}
         for term in query_terms:
             for space_id, frequency in self.postings.get(term, {}).items():
@@ -117,6 +120,30 @@ class SpaceIndex:
 with Path(__file__).with_name("spaces.json").open(encoding="utf-8") as source:
     spaces = json.load(source)
 
+LIBRARY_NAMES = {space["building"].casefold(): space["building"] for space in spaces}
+LIBRARY_ALIASES = {
+    **LIBRARY_NAMES,
+    "foster": LIBRARY_NAMES["foster business library"],
+    "foster business": LIBRARY_NAMES["foster business library"],
+    "odegaard": LIBRARY_NAMES["odegaard undergraduate library"],
+}
+LIBRARY_PATTERN = "|".join(
+    re.escape(name) for name in sorted(LIBRARY_ALIASES, key=len, reverse=True)
+)
+
+
+def split_library_query(keywords):
+    """Recognize an explicit library at the end of a query."""
+    text = re.sub(r"\bfoaster\b", "foster", keywords.strip().casefold())
+    text = text.rstrip(".,?!").strip()
+    if text in LIBRARY_ALIASES:
+        return "", LIBRARY_ALIASES[text]
+    match = re.search(rf"(?:\s+(?:in|at)\s+|,\s*)({LIBRARY_PATTERN})$", text)
+    if match:
+        return text[:match.start()].strip(), LIBRARY_ALIASES[match.group(1)]
+    return text, None
+
+
 SPACE_INDEX = SpaceIndex(spaces)
 FEATURES = tuple(sorted(
     {key for space in spaces for key in space["features"]} | set(STUDY_PHRASES)
@@ -125,8 +152,20 @@ FEATURES = tuple(sorted(
 with Path(__file__).with_name("hours.json").open(encoding="utf-8") as source:
     SCHEDULES = json.load(source)["schedules"]
 
-VISIT_DATES = sorted({day for schedule in SCHEDULES.values() for day in schedule})
-FIRST_VISIT_DATE, LAST_VISIT_DATE = VISIT_DATES[0], VISIT_DATES[-1]
+# Keep explicit dates (including closures) ahead of the weekly estimate.
+WEEKLY_HOURS = {
+    key: {date.fromisoformat(day).weekday(): intervals
+          for day, intervals in sorted(schedule.items())}
+    for key, schedule in SCHEDULES.items()
+}
+
+
+def hours_for_date(hours_key, visit_date):
+    schedule = SCHEDULES.get(hours_key, {})
+    if visit_date in schedule:
+        return schedule[visit_date], False
+    weekday = date.fromisoformat(visit_date).weekday()
+    return WEEKLY_HOURS.get(hours_key, {}).get(weekday), True
 
 
 def visit_minutes(visit_date, start_time, end_time):
@@ -138,8 +177,8 @@ def visit_minutes(visit_date, start_time, end_time):
         parsed_date = date.fromisoformat(visit_date)
     except ValueError:
         raise ValueError("Enter a valid visit date.") from None
-    if parsed_date.isoformat() != visit_date or visit_date not in VISIT_DATES:
-        raise ValueError("No published hours are available for that date.")
+    if parsed_date.isoformat() != visit_date:
+        raise ValueError("Enter a valid visit date.")
 
     minutes = []
     for value in (start_time, end_time):
@@ -148,8 +187,10 @@ def visit_minutes(visit_date, start_time, end_time):
         hours, minute = map(int, value.split(":"))
         minutes.append(hours * 60 + minute)
     start, end = minutes
+    if end == 0 and start > 0:
+        end = 24 * 60
     if end <= start:
-        raise ValueError("End time must be later than start time.")
+        raise ValueError("End time must be later than start time. Visits after midnight need a separate search.")
     return start, end
 
 
@@ -165,8 +206,14 @@ def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
         raise ValueError("Choose facilities from the listed options.")
     preferred -= required
 
+    keywords, library = split_library_query(keywords)
+    if library:
+        keywords = re.sub(r"\bquiet(?:\s+(?:spaces?|rooms?|areas?))?\b(?!\s+stud)", "quiet study", keywords)
+
     results = []
     for space in SPACE_INDEX.search(keywords):
+        if library and space["building"] != library:
+            continue
         capacity = space["capacity"]
         if group_size and (capacity is None or capacity < group_size):
             continue
@@ -175,9 +222,10 @@ def search_spaces(keywords="", *, group_size=0, visit_date="", start_time="",
             continue
         if visit:
             start, end = visit
-            intervals = SCHEDULES.get(space.get("hours_key"), {}).get(visit_date, [])
-            if not any(opens <= start and end <= closes for opens, closes in intervals):
+            intervals, estimated = hours_for_date(space.get("hours_key"), visit_date)
+            if not any(opens <= start and end <= closes for opens, closes in (intervals or [])):
                 continue
+            space["estimated_hours"] = estimated
         results.append(space)
 
     max_bm25 = max((space["keyword_score"] for space in results), default=0.0)
