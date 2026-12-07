@@ -1,0 +1,12 @@
+[
+  {"id":"reading-room","task":"Find the Suzzallo Reading Room for solo reading.","query":"Suzzallo Reading Room","target_id":"oa-szl-reading-room"},
+  {"id":"zoom-pods","task":"Find the Odegaard Zoom Pods.","query":"Odegaard Zoom Pods","target_id":"oa-ougl-pods"},
+  {"id":"computer-lab","task":"Find the second-floor Learning Commons at Odegaard.","query":"Odegaard Learning Commons","target_id":"oa-ougl-2f-commons"},
+  {"id":"balcony","task":"Find the Allen North Balcony.","query":"Allen North Balcony","target_id":"oa-allen-north-balcony"},
+  {"id":"four-person","task":"Find a spot for four people on Dec 8, 6–8 p.m. Talking and outlets are required; a whiteboard is preferred.","query":"group study","filters":{"group_size":4,"visit_date":"2026-12-08","start_time":"18:00","end_time":"20:00","must_have":["outlets","conversation"],"nice_to_have":["whiteboard"]}},
+  {"id":"quiet-foster","task":"Find somewhere in Foster to study alone; outlets would be helpful.","query":"quiet space in Foster","filters":{"nice_to_have":["outlets"]}},
+  {"id":"screen-engineering","task":"Find a four-seat space at Engineering with a display; a whiteboard is optional.","query":"screen in Engineering Library","filters":{"group_size":4,"must_have":["display"],"nice_to_have":["whiteboard"]}},
+  {"id":"solo-power","task":"Find a space with outlets for the full Dec 23, 8:30 a.m.–6:30 p.m. visit.","query":"","filters":{"group_size":1,"visit_date":"2026-12-23","start_time":"08:30","end_time":"18:30","must_have":["outlets"]}},
+  {"id":"designated-quiet","task":"Find a designated quiet area for solo reading.","query":"","filters":{"must_have":["quiet"]}},
+  {"id":"no-match","task":"Find a space for 100 with a whiteboard. Verify the app returns no matches.","query":"","filters":{"group_size":100,"must_have":["whiteboard"]},"expect_empty":true}
+]
