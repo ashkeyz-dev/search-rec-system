@@ -9,17 +9,22 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-On Windows PowerShell, use `py -m venv .venv` and `.venv\Scripts\Activate.ps1`.
+On Windows PowerShell, use `py -m venv .venv` to create the environment and `.\.venv\Scripts\Activate.ps1` to activate it.
 
-The four tabs are Search, Browse Spaces, Results, and About. Browse Spaces lists the catalog. Submit the Search form, then open Results to see ranked matches and the facilities they satisfy.
+The app has three tabs: **Search**, **Browse Spaces**, and **About**. In **Search**, enter a query and choose any filters, then click **Find spaces**. Ranked matches appear below the form. **Browse Spaces** lets you explore the catalog by library.
+
 
 ## Data and ranking
 
-`app.py` owns the Streamlit interface. `search.py` defines the app's search request and result types. `space_search.py` builds one BM25 index from `spaces.json` and applies the filters and preference bonuses.
+`app.py` runs the Streamlit interface. `search.py` defines search requests and results. `space_search.py` builds a BM25 index from `data/spaces.json` and applies the filters and ranking logic.
 
-Visit filtering uses published Pacific-time hours in `hours.json` for December 6–12, 2026. The whole visit must fit within an open interval.
+The app uses the saved Pacific-time hours in `data/hours.json` for December 6–12, 2026. When no exact date is available, it uses the most recent saved schedule for that weekday and labels the hours as estimated. The entire visit must fit within one open interval. Building hours do not indicate whether a room is available to book.
 
-After hard filtering, keyword relevance is divided by the highest eligible BM25 score. The preference score is the fraction of requested nice-to-haves matched, with required facilities excluded from that calculation. When both inputs are present, the final score weights keyword relevance at 75% and preferences at 25%. With one input, its score is used directly. Results are paginated after sorting.
+After applying required filters, the app normalizes keyword relevance by dividing each eligible space's BM25 score by the highest eligible score, when that score is nonzero. The preference score is the fraction of requested nice-to-haves the space matches. Facilities already marked as required are excluded from that calculation.
+
+When both a keyword query and preferences are supplied, the final score combines **75% keyword relevance** and **25% preference match**. If only one is supplied, the app uses that score directly.
+
+Run `python evaluate.py` to compare keyword overlap, BM25, and BM25 with preferences. Detailed results are written to `results/scenario_metrics.csv`.
 
 ## Quiet and group study
 
