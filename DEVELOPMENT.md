@@ -45,3 +45,14 @@ features, and preferences. Use the visit date and time controls for hours.
 The text parser supports common phrasing, not arbitrary natural language.
 For unsupported wording, use the form filters. If a query asks for a quiet
 room, only rooms documented as quiet qualify; quiet study is a broader mode.
+
+## Optional AI keyword matching
+
+Set `OPENAI_API_KEY` in the server environment before starting Streamlit.
+The Search form then offers **Use AI keyword matching**. It sends only the
+keyword portion of a submitted query to the OpenAI Responses API. The default
+model is `gpt-4o-mini` and can be changed with `OPENAI_KEYWORD_MODEL`.
+The rewrite is limited to terms in the existing index. Required conditions
+and preferences still come from the parser and form. If the API call fails
+or returns no usable terms, search uses the original keywords.
+`evaluate.py` continues to run the deterministic benchmark without API calls.

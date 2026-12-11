@@ -2,11 +2,13 @@ from dataclasses import replace
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from html import escape
+from os import getenv
 from urllib.parse import urlencode, urlsplit
 
 import streamlit as st
 
 from search import FEATURE_LABELS, SearchRequest, search_spaces
+from semantic_query import semantic_keywords
 from space_search import LIBRARY_ALIASES, WINDOW_REQUEST, interpret_query
 
 
@@ -175,7 +177,7 @@ def show_results(matches, request):
     st.subheader("Search results")
     summary = []
     if request.query.strip():
-        summary.append(f'Keywords: “{request.query.strip()}”')
+        summary.append(f'Query: “{request.query.strip()}”')
     remaining, library, rooms_only, required, preferred, seats = request.intent()
     if rooms_only:
         summary.append("Space type: Study rooms")
@@ -193,8 +195,8 @@ def show_results(matches, request):
         st.text(item)
     if WINDOW_REQUEST.search(request.query.casefold()):
         st.warning("Window or natural-light requests cannot be verified from the catalog and were not used as filters.")
-    if remaining and rooms_only:
-        st.caption(f"Other words were used for keyword matching: {remaining}")
+    if remaining:
+        st.caption(f"Search keywords: {remaining}")
     if request.visit_date:
         without_hours = search_spaces(replace(
             request, visit_date=None, start_time=None, end_time=None
@@ -325,7 +327,12 @@ with search:
     if query_error:
         st.error(query_error)
 
+    semantic_key = getenv("OPENAI_API_KEY")
     with st.form("study_space_search"):
+        use_semantic = bool(semantic_key) and st.checkbox(
+            "Use AI keyword matching", value=True,
+            help="Sends the keyword portion of your query to OpenAI to find related catalog terms.",
+        )
         with st.expander("Visit details and filters", expanded=True):
             keywords = st.session_state.get("study_keywords", "")
             if keywords and not query_error:
@@ -358,6 +365,13 @@ with search:
 
     if submitted:
         st.session_state.pop("results_page", None)
+        if use_semantic and keywords.strip():
+            with st.spinner("Finding related search terms…"):
+                rewritten = semantic_keywords(keywords, library, semantic_key)
+            if rewritten is None:
+                st.caption("AI keyword matching was unavailable. Using your original keywords.")
+            else:
+                keywords = rewritten
         request = SearchRequest(
             query=query, min_capacity=group_size, required=tuple(required),
             preferred=tuple(preferred), visit_date=visit_date,
